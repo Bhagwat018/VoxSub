@@ -38,7 +38,7 @@ export function App() {
     const saved = localStorage.getItem("voxsub_mode");
     return saved === "hindi" || saved === "dual" ? saved : "hinglish";
   });
-  const [modelChoice, setModelChoice] = useState<WhisperModelChoice>("onnx-community/whisper-tiny");
+  const [modelChoice, setModelChoice] = useState<WhisperModelChoice>("onnx-community/whisper-small");
   const [sourceLang, setSourceLang] = useState<SourceLanguage>("en");
   const [fontSize, setFontSize] = useState<number>(() => Number(localStorage.getItem("voxsub_size")) || 22);
   const [syncOffset, setSyncOffset] = useState<number>(0);
@@ -369,7 +369,9 @@ export function App() {
             <label>Whisper</label>
             <select value={modelChoice} onChange={(e) => setModelChoice(e.target.value as WhisperModelChoice)}>
               <option value="onnx-community/whisper-tiny">Tiny (Fastest)</option>
-              <option value="onnx-community/whisper-base">Base (Accurate)</option>
+              <option value="onnx-community/whisper-base">Base (Fast)</option>
+              <option value="onnx-community/whisper-small">Small (Recommended)</option>
+              <option value="onnx-community/whisper-large-v3-turbo">Large v3 Turbo (Best Accuracy)</option>
             </select>
           </div>
 

@@ -17,6 +17,7 @@ describe("devanagariToHinglish", () => {
 
   it("preserves mixed English words and punctuation", () => {
     expect(devanagariToHinglish("यह Pirate King है!")).toBe("yah Pirate King hai!");
+    expect(devanagariToHinglish("भारत का सबसे बड़ा आईपीओ ब्रांड")).toBe("bharat ka sabase bara IPO brand");
   });
 
   it("handles anusvara before labials vs non-labials", () => {

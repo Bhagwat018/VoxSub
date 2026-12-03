@@ -65,7 +65,7 @@ export function buildAudioChunks(samples: Float32Array, startFromSec = 0): Audio
         index: chunks.length,
         startSec: t,
         endSec,
-        audio: slice,
+        audio: normalizeSpeech(slice),
       });
     }
   };
@@ -89,4 +89,19 @@ function computeRMS(buf: Float32Array): number {
     count++;
   }
   return count > 0 ? Math.sqrt(sum / count) : 0;
+}
+
+function normalizeSpeech(buf: Float32Array): Float32Array {
+  let peak = 0;
+  for (let i = 0; i < buf.length; i++) {
+    const a = Math.abs(buf[i]);
+    if (a > peak) peak = a;
+  }
+  if (peak <= 0.01 || peak >= 0.45) return buf;
+  const gain = Math.min(6.0, 0.65 / peak);
+  const out = new Float32Array(buf.length);
+  for (let i = 0; i < buf.length; i++) {
+    out[i] = Math.max(-1, Math.min(1, buf[i] * gain));
+  }
+  return out;
 }

@@ -89,6 +89,45 @@ export function shiftCueTimes(cues: SubtitleCue[], offsetSec: number): SubtitleC
   }));
 }
 
+export interface RawSegment {
+  text: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Merges short Whisper fragments into complete sentences (up to ~14 words or >1.0s gap)
+ * so NLLB-200 translates full grammatical context instead of broken half-clauses.
+ */
+export function mergeSentenceFragments(segments: RawSegment[]): RawSegment[] {
+  if (segments.length === 0) return [];
+  const merged: RawSegment[] = [];
+
+  for (const seg of segments) {
+    const clean = seg.text.trim();
+    if (!clean) continue;
+
+    const prev = merged[merged.length - 1];
+    if (!prev) {
+      merged.push({ text: clean, start: seg.start, end: seg.end });
+      continue;
+    }
+
+    const prevEndsSentence = /[.!?।]$/.test(prev.text);
+    const gap = seg.start - prev.end;
+    const combinedWords = (prev.text + " " + clean).split(/\s+/).length;
+
+    if (!prevEndsSentence && gap <= 1.0 && combinedWords <= 14) {
+      prev.text = `${prev.text} ${clean}`;
+      prev.end = Math.max(prev.end, seg.end);
+    } else {
+      merged.push({ text: clean, start: seg.start, end: seg.end });
+    }
+  }
+
+  return merged;
+}
+
 export function exportSRT(cues: SubtitleCue[], mode: DisplayMode | "original"): string {
   return cues
     .map((cue, idx) => {

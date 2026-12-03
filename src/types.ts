@@ -1,5 +1,9 @@
 export type DisplayMode = "hinglish" | "hindi" | "dual";
-export type WhisperModelChoice = "onnx-community/whisper-tiny" | "onnx-community/whisper-base";
+export type WhisperModelChoice =
+  | "onnx-community/whisper-tiny"
+  | "onnx-community/whisper-base"
+  | "onnx-community/whisper-small"
+  | "onnx-community/whisper-large-v3-turbo";
 export type SourceLanguage = "en" | "ja" | "auto";
 
 export interface SubtitleCue {

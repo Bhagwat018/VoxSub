@@ -32,13 +32,33 @@ const ANUSVARA = "ं";
 const CHANDRABINDU = "ँ";
 const VISARGA = "ः";
 
+const COMMON_LOANWORDS: Array<[RegExp, string]> = [
+  [/आईपीओ/g, "IPO"],
+  [/एआई/g, "AI"],
+  [/5जी|५जी/g, "5G"],
+  [/डेटा/g, "data"],
+  [/सेंटर/g, "center"],
+  [/कंप्यूटिंग/g, "computing"],
+  [/कंपनी/g, "company"],
+  [/ब्रांड/g, "brand"],
+  [/मार्केट/g, "market"],
+  [/स्टॉक/g, "stock"],
+  [/शेयर/g, "share"],
+  [/इकोसिस्टम/g, "ecosystem"],
+  [/टेक/g, "tech"],
+];
+
 /**
  * Converts Devanagari Hindi text into natural, easy-to-read Roman Hinglish.
  * Preserves existing Latin words, acronyms, numbers, and punctuation.
  */
 export function devanagariToHinglish(input: string): string {
   if (!input) return "";
-  const chars = Array.from(input);
+  let normalized = input;
+  for (const [pattern, replacement] of COMMON_LOANWORDS) {
+    normalized = normalized.replace(pattern, replacement);
+  }
+  const chars = Array.from(normalized);
   let out = "";
   let i = 0;
 

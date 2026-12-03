@@ -6,6 +6,7 @@ import {
   formatTimeShort,
   formatTimeVTT,
   getCueText,
+  mergeSentenceFragments,
   parseSubtitleFile,
   shiftCueTimes,
 } from "../srt";
@@ -81,5 +82,14 @@ Welcome aboard
     const shifted = shiftCueTimes(sample, 1.5);
     expect(shifted[0].start).toBe(2.5);
     expect(shifted[0].end).toBe(4.5);
+
+    const merged = mergeSentenceFragments([
+      { text: "This is", start: 0, end: 1 },
+      { text: "a complete sentence.", start: 1.2, end: 2.5 },
+      { text: "Next line.", start: 2.7, end: 4 },
+    ]);
+    expect(merged).toHaveLength(2);
+    expect(merged[0].text).toBe("This is a complete sentence.");
+    expect(merged[0].end).toBe(2.5);
   });
 });

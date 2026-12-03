@@ -1,5 +1,6 @@
 import { env, pipeline } from "@huggingface/transformers";
 import { devanagariToHinglish } from "../lib/hinglish";
+import { mergeSentenceFragments } from "../lib/srt";
 import {
   ModelLoadProgress,
   SourceLanguage,
@@ -217,8 +218,9 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         const asrOptions: Record<string, unknown> = {
           return_timestamps: true,
           chunk_length_s: 25,
-          stride_length_s: 3,
-          task: "translate", // Ensures non-English speech (e.g. Japanese) becomes clean English before NLLB->Hindi
+          stride_length_s: 5,
+          no_repeat_ngram_size: 3,
+          task: sourceLang === "ja" ? "translate" : "transcribe",
         };
         if (sourceLang !== "auto") {
           asrOptions.language = sourceLang;
@@ -234,18 +236,20 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
               ? [{ text: result.text.trim(), timestamp: [0, chunk.endSec - chunk.startSec] as [number, number] }]
               : [];
 
-        const validRaw = rawChunks
-          .map((c) => {
-            const relStart = c.timestamp?.[0] ?? 0;
-            const relEnd = c.timestamp?.[1] ?? Math.min(chunk.endSec - chunk.startSec, relStart + 4);
-            const cleanText = c.text.trim();
-            return {
-              text: cleanText,
-              start: chunk.startSec + relStart,
-              end: chunk.startSec + Math.max(relEnd, relStart + 0.8),
-            };
-          })
-          .filter((c) => c.text.length > 0 && !/^\[.*\]$/.test(c.text));
+        const validRaw = mergeSentenceFragments(
+          rawChunks
+            .map((c) => {
+              const relStart = c.timestamp?.[0] ?? 0;
+              const relEnd = c.timestamp?.[1] ?? Math.min(chunk.endSec - chunk.startSec, relStart + 4);
+              const cleanText = c.text.trim();
+              return {
+                text: cleanText,
+                start: chunk.startSec + relStart,
+                end: chunk.startSec + Math.max(relEnd, relStart + 0.8),
+              };
+            })
+            .filter((c) => c.text.length > 0 && !/^\[.*\]$/.test(c.text))
+        );
 
         if (validRaw.length > 0) {
           const hindiList = await translateBatch(
