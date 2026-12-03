@@ -1,20 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Captions,
-  Cpu,
   Download,
   FileText,
   Film,
   Languages,
   Play,
+  Search,
   ShieldCheck,
   Square,
   Upload,
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { CinemaPlayer } from "./components/CinemaPlayer";
 import { buildAudioChunks, extractAudio16k } from "./lib/audio";
-import { exportSRT, exportVTT, formatTimeShort, getCueText, parseSubtitleFile } from "./lib/srt";
+import { devanagariToHinglish } from "./lib/hinglish";
+import { exportSRT, exportVTT, formatTimeShort, getCueText, parseSubtitleFile, shiftCueTimes } from "./lib/srt";
 import {
   DisplayMode,
   ModelLoadProgress,
@@ -24,20 +26,30 @@ import {
   WorkerResponse,
 } from "./types";
 
+type RightTab = "focus" | "transcript";
+
 export function App() {
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoUrl, setVideoUrl] = useState<string>("");
   const [cues, setCues] = useState<SubtitleCue[]>([]);
   const [currentTime, setCurrentTime] = useState<number>(0);
 
-  const [displayMode, setDisplayMode] = useState<DisplayMode>("hinglish");
+  const [displayMode, setDisplayMode] = useState<DisplayMode>(() => {
+    const saved = localStorage.getItem("voxsub_mode");
+    return saved === "hindi" || saved === "dual" ? saved : "hinglish";
+  });
   const [modelChoice, setModelChoice] = useState<WhisperModelChoice>("onnx-community/whisper-tiny");
   const [sourceLang, setSourceLang] = useState<SourceLanguage>("en");
-  const [fontSize, setFontSize] = useState<number>(22);
+  const [fontSize, setFontSize] = useState<number>(() => Number(localStorage.getItem("voxsub_size")) || 22);
+  const [syncOffset, setSyncOffset] = useState<number>(0);
+  const [captionsVisible, setCaptionsVisible] = useState<boolean>(true);
   const [voiceOverEnabled, setVoiceOverEnabled] = useState<boolean>(false);
 
+  const [rightTab, setRightTab] = useState<RightTab>("focus");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
-  const [statusText, setStatusText] = useState<string>("Drop any local video (.mp4, .mkv, .webm) to start");
+  const [statusText, setStatusText] = useState<string>("Open any local video (.mp4, .mkv, .webm) to begin");
   const [backend, setBackend] = useState<"webgpu" | "wasm" | null>(null);
   const [modelProgress, setModelProgress] = useState<ModelLoadProgress | null>(null);
   const [chunkProgress, setChunkProgress] = useState<{ done: number; total: number }>({ done: 0, total: 0 });
@@ -49,6 +61,14 @@ export function App() {
   const lastSpokenCueIdRef = useRef<string | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const srtInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    localStorage.setItem("voxsub_mode", displayMode);
+  }, [displayMode]);
+
+  useEffect(() => {
+    localStorage.setItem("voxsub_size", String(fontSize));
+  }, [fontSize]);
 
   useEffect(() => {
     const worker = new Worker(new URL("./workers/ai.worker.ts", import.meta.url), {
@@ -80,7 +100,7 @@ export function App() {
       } else if (msg.type === "done") {
         setIsProcessing(false);
         setModelProgress(null);
-        setStatusText("Ready — Subtitles complete!");
+        setStatusText("Ready — Subtitles synced");
       } else if (msg.type === "error") {
         setIsProcessing(false);
         setModelProgress(null);
@@ -101,11 +121,24 @@ export function App() {
     };
   }, [videoUrl]);
 
-  const activeCue = useMemo(() => {
-    return cues.find((c) => currentTime >= c.start && currentTime <= c.end) ?? null;
-  }, [cues, currentTime]);
+  const syncedCues = useMemo(() => shiftCueTimes(cues, syncOffset), [cues, syncOffset]);
 
-  // Optional browser Hindi speech synthesis synced to active cue
+  const activeCue = useMemo(() => {
+    return syncedCues.find((c) => currentTime >= c.start && currentTime <= c.end) ?? null;
+  }, [syncedCues, currentTime]);
+
+  const filteredCues = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return syncedCues;
+    return syncedCues.filter(
+      (c) =>
+        c.original.toLowerCase().includes(q) ||
+        c.hinglish.toLowerCase().includes(q) ||
+        c.hindi.toLowerCase().includes(q)
+    );
+  }, [syncedCues, searchQuery]);
+
+  // Browser Hindi speech synthesis synced to active cue
   useEffect(() => {
     const vid = videoRef.current;
     if (!voiceOverEnabled || !activeCue || !("speechSynthesis" in window)) {
@@ -147,8 +180,9 @@ export function App() {
       setVideoFile(file);
       setVideoUrl(url);
       setCues([]);
+      setSyncOffset(0);
       setChunkProgress({ done: 0, total: 0 });
-      setStatusText(`Loaded "${file.name}". Click "Generate Subtitles" or drop an .srt file.`);
+      setStatusText(`Loaded "${file.name}". Click Generate Subtitles or load an .srt file.`);
     },
     [cancelCurrentJob, videoUrl]
   );
@@ -186,7 +220,7 @@ export function App() {
     } catch (err) {
       setIsProcessing(false);
       setStatusText(
-        `Could not decode audio in browser (${err instanceof Error ? err.message : String(err)}). Try MP4/WebM or drop an .srt subtitle file.`
+        `Could not decode audio (${err instanceof Error ? err.message : String(err)}). Try MP4/WebM or drop an .srt file.`
       );
     }
   }, [videoFile, modelChoice, sourceLang, cancelCurrentJob]);
@@ -235,9 +269,21 @@ export function App() {
     [handleSubtitleFile, handleVideoSelected]
   );
 
+  const updateCueText = (id: string, newText: string) => {
+    setCues((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        if (displayMode === "hindi") {
+          return { ...c, hindi: newText, hinglish: devanagariToHinglish(newText) };
+        }
+        return { ...c, hinglish: newText };
+      })
+    );
+  };
+
   const downloadFile = (format: "srt" | "vtt") => {
-    if (cues.length === 0) return;
-    const content = format === "srt" ? exportSRT(cues, displayMode) : exportVTT(cues, displayMode);
+    if (syncedCues.length === 0) return;
+    const content = format === "srt" ? exportSRT(syncedCues, displayMode) : exportVTT(syncedCues, displayMode);
     const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -253,7 +299,7 @@ export function App() {
 
   return (
     <div
-      className="app-shell"
+      className="studio-shell"
       onDragOver={(e) => {
         e.preventDefault();
         setDragOver(true);
@@ -261,232 +307,269 @@ export function App() {
       onDragLeave={() => setDragOver(false)}
       onDrop={onDrop}
     >
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-icon">
-            <Captions size={20} />
+      <header className="studio-header">
+        <div className="brand-lockup">
+          <div className="brand-mark">
+            <Captions size={18} />
           </div>
           <div>
             <h1>VoxSub</h1>
-            <p>Local Browser AI Video Subtitles — English / Japanese → Hindi & Hinglish</p>
+            <p>Private Cinema Subtitle & Hindi Dub Studio</p>
           </div>
         </div>
 
-        <div className="badges">
-          <span className="pill green">
-            <ShieldCheck size={14} /> 100% Private (No Upload)
+        <div className="header-actions">
+          <span className="meta-tag">
+            <ShieldCheck size={13} /> Local Only
           </span>
-          <span className="pill accent">
-            <Cpu size={14} /> {backend ? backend.toUpperCase() : "WebGPU / WASM Ready"}
-          </span>
+          <span className="meta-tag">{backend ? backend.toUpperCase() : "WebGPU"}</span>
+
+          <input
+            ref={videoInputRef}
+            type="file"
+            accept="video/*,.mkv,.mp4,.webm,.mov"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleVideoSelected(f);
+            }}
+          />
+          <input
+            ref={srtInputRef}
+            type="file"
+            accept=".srt,.vtt"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleSubtitleFile(f);
+            }}
+          />
+
+          <button className="btn-ghost" onClick={() => videoInputRef.current?.click()}>
+            <Upload size={14} /> Open Video
+          </button>
+          <button className="btn-ghost" onClick={() => srtInputRef.current?.click()}>
+            <FileText size={14} /> Load .SRT
+          </button>
         </div>
       </header>
 
-      <section className="controls-bar">
-        <input
-          ref={videoInputRef}
-          type="file"
-          accept="video/*,.mkv,.mp4,.webm,.mov"
-          hidden
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) handleVideoSelected(f);
-          }}
-        />
-        <input
-          ref={srtInputRef}
-          type="file"
-          accept=".srt,.vtt"
-          hidden
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) void handleSubtitleFile(f);
-          }}
-        />
+      <section className="toolbar">
+        <div className="toolbar-left">
+          <div className="field">
+            <label>Audio</label>
+            <select value={sourceLang} onChange={(e) => setSourceLang(e.target.value as SourceLanguage)}>
+              <option value="en">English</option>
+              <option value="ja">Japanese</option>
+              <option value="auto">Auto</option>
+            </select>
+          </div>
 
-        <button className="secondary" onClick={() => videoInputRef.current?.click()}>
-          <Upload size={15} /> Open Video
-        </button>
+          <div className="field">
+            <label>Whisper</label>
+            <select value={modelChoice} onChange={(e) => setModelChoice(e.target.value as WhisperModelChoice)}>
+              <option value="onnx-community/whisper-tiny">Tiny (Fastest)</option>
+              <option value="onnx-community/whisper-base">Base (Accurate)</option>
+            </select>
+          </div>
 
-        <button className="secondary" onClick={() => srtInputRef.current?.click()}>
-          <FileText size={15} /> Load .SRT / .VTT
-        </button>
+          <div className="field">
+            <label>
+              <Languages size={13} /> Output
+            </label>
+            <select value={displayMode} onChange={(e) => setDisplayMode(e.target.value as DisplayMode)}>
+              <option value="hinglish">Hinglish (Roman)</option>
+              <option value="hindi">Hindi (Devanagari)</option>
+              <option value="dual">Dual</option>
+            </select>
+          </div>
 
-        <div className="control-group">
-          <label>Audio:</label>
-          <select value={sourceLang} onChange={(e) => setSourceLang(e.target.value as SourceLanguage)}>
-            <option value="en">English</option>
-            <option value="ja">Japanese</option>
-            <option value="auto">Auto-Detect</option>
-          </select>
-        </div>
-
-        <div className="control-group">
-          <label>Model:</label>
-          <select value={modelChoice} onChange={(e) => setModelChoice(e.target.value as WhisperModelChoice)}>
-            <option value="onnx-community/whisper-tiny">Whisper Tiny (Fastest)</option>
-            <option value="onnx-community/whisper-base">Whisper Base (More Accurate)</option>
-          </select>
-        </div>
-
-        <div className="control-group">
-          <label>
-            <Languages size={14} style={{ verticalAlign: "middle", marginRight: 4 }} />
-            Mode:
-          </label>
-          <select value={displayMode} onChange={(e) => setDisplayMode(e.target.value as DisplayMode)}>
-            <option value="hinglish">Hinglish (Roman)</option>
-            <option value="hindi">Hindi (Devanagari)</option>
-            <option value="dual">Dual (Hinglish + Original)</option>
-          </select>
-        </div>
-
-        <div className="control-group">
-          <label>Size:</label>
-          <select value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))}>
-            <option value={18}>Small</option>
-            <option value={22}>Medium</option>
-            <option value={28}>Large</option>
-          </select>
-        </div>
-
-        <button
-          className={`secondary ${voiceOverEnabled ? "active-toggle" : ""}`}
-          onClick={() => {
-            const next = !voiceOverEnabled;
-            setVoiceOverEnabled(next);
-            if (!next && "speechSynthesis" in window) {
-              window.speechSynthesis.cancel();
-            }
-          }}
-          title="Reads active Hindi subtitles aloud using your browser's Hindi voice"
-        >
-          {voiceOverEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-          Hindi Voice {voiceOverEnabled ? "ON" : "OFF"}
-        </button>
-
-        {!isProcessing ? (
-          <button className="primary" disabled={!videoFile} onClick={() => void startLiveAI()}>
-            <Play size={15} /> Generate Subtitles
+          <button
+            className={`btn-ghost ${voiceOverEnabled ? "is-active" : ""}`}
+            onClick={() => {
+              const next = !voiceOverEnabled;
+              setVoiceOverEnabled(next);
+              if (!next && "speechSynthesis" in window) window.speechSynthesis.cancel();
+            }}
+          >
+            {voiceOverEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+            Hindi Voice {voiceOverEnabled ? "ON" : "OFF"}
           </button>
-        ) : (
-          <button className="secondary" onClick={cancelCurrentJob}>
-            <Square size={14} /> Stop
-          </button>
-        )}
+        </div>
+
+        <div className="toolbar-right">
+          {!isProcessing ? (
+            <button className="btn-accent" disabled={!videoFile} onClick={() => void startLiveAI()}>
+              <Play size={14} /> Generate Subtitles
+            </button>
+          ) : (
+            <button className="btn-danger" onClick={cancelCurrentJob}>
+              <Square size={13} /> Stop
+            </button>
+          )}
+        </div>
       </section>
 
-      <main className="main-grid">
-        <div className="player-card">
+      <main className="workspace-grid">
+        <section className="stage-panel">
           {!videoUrl ? (
             <div
-              className={`dropzone ${dragOver ? "drag-over" : ""}`}
+              className={`empty-stage ${dragOver ? "drag-over" : ""}`}
               onClick={() => videoInputRef.current?.click()}
-              style={{ cursor: "pointer" }}
             >
-              <Film size={44} color="#38bdf8" />
-              <h2>Drop your local video here</h2>
+              <div className="empty-icon">
+                <Film size={28} />
+              </div>
+              <h2>Drop a local video to watch with Hindi or Hinglish subtitles</h2>
               <p>
-                Select any <code>.mp4</code>, <code>.webm</code>, <code>.mov</code>, or <code>.mkv</code> file (and optionally an <code>.srt</code> file). AI runs 100% locally inside your browser — zero uploads, zero cost.
+                Supports <code>.mp4</code>, <code>.webm</code>, <code>.mov</code>, <code>.mkv</code> and <code>.srt/.vtt</code>. Everything runs locally in your browser — press <strong>F</strong> for fullscreen with live subtitles.
               </p>
               <button
-                className="primary"
+                className="btn-accent"
                 onClick={(e) => {
                   e.stopPropagation();
                   videoInputRef.current?.click();
                 }}
               >
-                <Upload size={15} /> Choose Video File
+                <Upload size={14} /> Choose Video File
               </button>
             </div>
           ) : (
-            <div className="video-stage">
-              <video
-                ref={videoRef}
-                src={videoUrl}
-                controls
-                onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-              />
-              {activeCue && (
-                <div className="subtitle-overlay">
-                  <div className="subtitle-box" style={{ fontSize: `${fontSize}px` }}>
-                    {getCueText(activeCue, displayMode)}
-                  </div>
-                </div>
-              )}
-            </div>
+            <CinemaPlayer
+              videoUrl={videoUrl}
+              videoRef={videoRef}
+              cues={syncedCues}
+              activeCue={activeCue}
+              displayMode={displayMode}
+              onDisplayModeChange={setDisplayMode}
+              fontSize={fontSize}
+              onFontSizeChange={setFontSize}
+              syncOffset={syncOffset}
+              onSyncOffsetChange={setSyncOffset}
+              captionsVisible={captionsVisible}
+              onCaptionsVisibleChange={setCaptionsVisible}
+              onTimeUpdate={setCurrentTime}
+            />
           )}
 
           {(isProcessing || progressPercent > 0) && (
-            <div className="progress-bar">
+            <div className="thin-progress">
               <div
-                className="progress-fill"
-                style={{
-                  width: `${modelProgress ? modelProgress.progress : progressPercent}%`,
-                }}
+                className="thin-progress-fill"
+                style={{ width: `${modelProgress ? modelProgress.progress : progressPercent}%` }}
               />
             </div>
           )}
 
-          <div className="status-strip">
+          <div className="stage-footer">
             <span>
               {modelProgress
                 ? `Downloading ${modelProgress.stage} (${modelProgress.progress}%)...`
                 : statusText}
             </span>
-            {chunkProgress.total > 0 && (
-              <span>
-                {chunkProgress.done} / {chunkProgress.total} chunks ({progressPercent}%)
-              </span>
-            )}
+            <span className="shortcut-hint">
+              {chunkProgress.total > 0
+                ? `${chunkProgress.done}/${chunkProgress.total} chunks (${progressPercent}%)`
+                : "Space: Play • F: Fullscreen • C: Captions • ←/→: Seek"}
+            </span>
           </div>
-        </div>
+        </section>
 
-        <aside className="timeline-card">
-          <div className="timeline-header">
-            <h3>Subtitles ({cues.length})</h3>
-            <div className="control-group">
-              <button className="secondary" disabled={cues.length === 0} onClick={() => downloadFile("srt")}>
-                <Download size={14} /> .SRT
+        <aside className="side-panel">
+          <div className="side-header">
+            <div className="tab-pills">
+              <button
+                className={rightTab === "focus" ? "tab active" : "tab"}
+                onClick={() => setRightTab("focus")}
+              >
+                Live Focus
               </button>
-              <button className="secondary" disabled={cues.length === 0} onClick={() => downloadFile("vtt")}>
-                <Download size={14} /> .VTT
+              <button
+                className={rightTab === "transcript" ? "tab active" : "tab"}
+                onClick={() => setRightTab("transcript")}
+              >
+                Transcript ({syncedCues.length})
+              </button>
+            </div>
+
+            <div className="export-btns">
+              <button className="btn-mini" disabled={syncedCues.length === 0} onClick={() => downloadFile("srt")}>
+                <Download size={12} /> .SRT
+              </button>
+              <button className="btn-mini" disabled={syncedCues.length === 0} onClick={() => downloadFile("vtt")}>
+                <Download size={12} /> .VTT
               </button>
             </div>
           </div>
 
-          <div className="timeline-list">
-            {cues.length === 0 ? (
-              <div className="empty-timeline">
-                Subtitles will stream here live as each 25-second audio chunk finishes processing. Click any line to jump straight to that moment in the video.
+          {rightTab === "focus" ? (
+            <div className="focus-pane">
+              {activeCue ? (
+                <div className="focus-card">
+                  <span className="focus-time">
+                    {formatTimeShort(activeCue.start)} → {formatTimeShort(activeCue.end)}
+                  </span>
+                  <div className="focus-main">{getCueText(activeCue, displayMode)}</div>
+                  {displayMode !== "dual" && <div className="focus-sub">{activeCue.original}</div>}
+                </div>
+              ) : (
+                <div className="focus-idle">
+                  {syncedCues.length === 0
+                    ? "Current spoken sentence will appear here as the video plays."
+                    : "Listening for next dialogue..."}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="transcript-pane">
+              <div className="search-box">
+                <Search size={14} />
+                <input
+                  type="text"
+                  placeholder="Search dialogue..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
               </div>
-            ) : (
-              cues.map((cue) => {
-                const isActive = activeCue?.id === cue.id;
-                return (
-                  <button
-                    key={cue.id}
-                    className={`cue-item ${isActive ? "active" : ""}`}
-                    onClick={() => {
-                      if (videoRef.current) {
-                        videoRef.current.currentTime = cue.start;
-                        void videoRef.current.play();
-                      }
-                    }}
-                  >
-                    <span className="cue-time">
-                      {formatTimeShort(cue.start)} → {formatTimeShort(cue.end)}
-                    </span>
-                    <span className="cue-primary">{getCueText(cue, displayMode)}</span>
-                    {displayMode !== "dual" && <span className="cue-secondary">{cue.original}</span>}
-                  </button>
-                );
-              })
-            )}
-          </div>
+
+              <div className="cue-scroll">
+                {filteredCues.length === 0 ? (
+                  <div className="focus-idle">No matching subtitle lines.</div>
+                ) : (
+                  filteredCues.map((cue) => {
+                    const isActive = activeCue?.id === cue.id;
+                    return (
+                      <div key={cue.id} className={`transcript-row ${isActive ? "active" : ""}`}>
+                        <button
+                          className="row-seek"
+                          onClick={() => {
+                            if (videoRef.current) {
+                              videoRef.current.currentTime = cue.start;
+                              void videoRef.current.play();
+                            }
+                          }}
+                        >
+                          {formatTimeShort(cue.start)}
+                        </button>
+                        <div className="row-content">
+                          <input
+                            className="row-edit"
+                            value={displayMode === "hindi" ? cue.hindi : cue.hinglish}
+                            onChange={(e) => updateCueText(cue.id, e.target.value)}
+                          />
+                          <div className="row-orig">{cue.original}</div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
         </aside>
       </main>
     </div>
   );
 }
+
 export default App;

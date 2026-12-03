@@ -80,6 +80,15 @@ export function getCueText(cue: SubtitleCue, mode: DisplayMode): string {
   return `${hinglish}\n${cue.original}`;
 }
 
+export function shiftCueTimes(cues: SubtitleCue[], offsetSec: number): SubtitleCue[] {
+  if (offsetSec === 0) return cues;
+  return cues.map((cue) => ({
+    ...cue,
+    start: Math.max(0, cue.start + offsetSec),
+    end: Math.max(0.2, cue.end + offsetSec),
+  }));
+}
+
 export function exportSRT(cues: SubtitleCue[], mode: DisplayMode | "original"): string {
   return cues
     .map((cue, idx) => {

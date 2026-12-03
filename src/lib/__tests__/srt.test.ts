@@ -7,6 +7,7 @@ import {
   formatTimeVTT,
   getCueText,
   parseSubtitleFile,
+  shiftCueTimes,
 } from "../srt";
 import { SubtitleCue } from "../../types";
 
@@ -76,5 +77,9 @@ Welcome aboard
     const vttOut = exportVTT(sample, "original");
     expect(vttOut.startsWith("WEBVTT")).toBe(true);
     expect(vttOut).toContain("Let's go!");
+
+    const shifted = shiftCueTimes(sample, 1.5);
+    expect(shifted[0].start).toBe(2.5);
+    expect(shifted[0].end).toBe(4.5);
   });
 });

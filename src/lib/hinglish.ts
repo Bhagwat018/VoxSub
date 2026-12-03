@@ -1,10 +1,10 @@
 const INDEPENDENT_VOWELS: Record<string, string> = {
-  "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
+  "अ": "a", "आ": "aa", "इ": "i", "ई": "i", "उ": "u", "ऊ": "oo",
   "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au", "ऑ": "o",
 };
 
 const MATRAS: Record<string, string> = {
-  "ा": "aa", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
+  "ा": "a", "ि": "i", "ी": "i", "ु": "u", "ू": "u",
   "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ॉ": "o",
   "ॅ": "e",
 };
@@ -18,7 +18,7 @@ const CONSONANTS: Record<string, string> = {
   "य": "y", "र": "r", "ल": "l", "व": "v",
   "श": "sh", "ष": "sh", "स": "s", "ह": "h",
   "क़": "q", "ख़": "kh", "ग़": "gh", "ज़": "z", "ड़": "d", "ढ़": "dh", "फ़": "f",
-  "क़": "q", "ख़": "kh", "ग़": "gh", "ज़": "z", "ड़": "d", "ढ़": "dh", "फ़": "f",
+  "क़": "q", "ख़": "kh", "ग़": "gh", "ज़": "z", "ड़": "r", "ढ़": "rh", "फ़": "f",
 };
 
 const DIGITS: Record<string, string> = {
@@ -33,8 +33,8 @@ const CHANDRABINDU = "ँ";
 const VISARGA = "ः";
 
 /**
- * Converts Devanagari Hindi text into readable Roman Hinglish.
- * Preserves existing Latin words, numbers, and punctuation.
+ * Converts Devanagari Hindi text into natural, easy-to-read Roman Hinglish.
+ * Preserves existing Latin words, acronyms, numbers, and punctuation.
  */
 export function devanagariToHinglish(input: string): string {
   if (!input) return "";
@@ -63,7 +63,6 @@ export function devanagariToHinglish(input: string): string {
       continue;
     }
 
-    // Handle nukta-combined consonant (base + nukta)
     let base = ch;
     let step = 1;
     if (i + 1 < chars.length && chars[i + 1] === NUKTA && CONSONANTS[ch + NUKTA]) {
@@ -80,7 +79,6 @@ export function devanagariToHinglish(input: string): string {
         out += CONSONANTS[base] + MATRAS[next];
         i += step + 1;
       } else {
-        // Add implicit schwa 'a' unless at end of word before space/punctuation
         const isWordEnd =
           !next ||
           (!CONSONANTS[next] && !MATRAS[next] && next !== ANUSVARA && next !== CHANDRABINDU && next !== VISARGA);
