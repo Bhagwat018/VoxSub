@@ -52,7 +52,7 @@ export function parseSubtitleFile(content: string): Array<{ id: string; start: n
 
     const [startRaw, endRaw] = lines[tsIdx].split("-->");
     const start = parseTimestamp(startRaw);
-    const end = parseTimestamp(endRaw.split(" ")[0]);
+    const end = parseTimestamp((endRaw ?? "").trim().split(/\s+/)[0] ?? "");
     const text = lines
       .slice(tsIdx + 1)
       .join(" ")
